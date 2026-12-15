@@ -64,6 +64,37 @@ public class ServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddSnowspeck_ShouldApplyTheConfiguredLayout()
+    {
+        ServiceCollection services = new();
+        services.AddSnowspeck(o => { o.SequenceBits = 2; o.TimestampBits = 41; o.WorkerId = 31; o.DatacenterId = 31; });
+        services.AddSnowspeckUnsigned(o => { o.SequenceBits = 2; o.TimestampBits = 41; o.WorkerId = 31; o.DatacenterId = 31; });
+        using ServiceProvider provider = Build(services);
+
+        ISnowflakeGenerator<long> signed = provider.GetRequiredService<ISnowflakeGenerator<long>>();
+        ISnowflakeGenerator<ulong> unsigned = provider.GetRequiredService<ISnowflakeGenerator<ulong>>();
+        long signedId = signed.NextId();
+        ulong unsignedId = unsigned.NextId();
+
+        signedId.Should().BeLessThan(1L << 53);
+        unsignedId.Should().BeLessThan(1UL << 53);
+        signed.Decode(signedId).Should().Match<SnowflakeMetadata>(m => m.WorkerId == 31 && m.DatacenterId == 31 && m.Sequence < 4);
+        unsigned.Decode(unsignedId).Should().Match<SnowflakeMetadata>(m => m.WorkerId == 31 && m.DatacenterId == 31 && m.Sequence < 4);
+    }
+
+    [Fact]
+    public void AddSnowspeckUnsigned_WithInvalidLayout_ShouldThrowWhenResolved()
+    {
+        ServiceCollection services = new();
+        services.AddSnowspeckUnsigned(o => o.TimestampBits = 42);
+        using ServiceProvider provider = Build(services);
+
+        Action act = () => provider.GetRequiredService<ISnowflakeGenerator<ulong>>();
+
+        act.Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("TimestampBits");
+    }
+
+    [Fact]
     public void AddSnowspeck_WithInvalidOptions_ShouldThrowWhenResolved()
     {
         ServiceCollection services = new();

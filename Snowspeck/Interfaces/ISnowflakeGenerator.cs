@@ -17,14 +17,18 @@ public interface ISnowflakeGenerator<T>
     /// <returns>A new ID.</returns>
     /// <exception cref="Exceptions.SnowflakeClockException">
     /// The system clock moved backwards by more than <see cref="SnowflakeOptions.MaxClockSkewMs"/>,
-    /// or it reads earlier than <see cref="SnowflakeOptions.Epoch"/>.
+    /// it reads earlier than <see cref="SnowflakeOptions.Epoch"/>, or it reads later than the timestamp of the bit layout
+    /// can hold (see <see cref="SnowflakeOptions.TimestampBits"/>).
     /// </exception>
     T NextId();
 
     /// <summary>
     /// Decodes an ID into its timestamp, datacenter ID, worker ID and sequence number.
     /// </summary>
-    /// <param name="id">An ID generated with the same <see cref="SnowflakeOptions.Epoch"/> as this generator.</param>
+    /// <param name="id">
+    /// An ID generated with the same <see cref="SnowflakeOptions.Epoch"/> and bit layout (<see cref="SnowflakeOptions.SequenceBits"/>,
+    /// <see cref="SnowflakeOptions.WorkerBits"/>, <see cref="SnowflakeOptions.DatacenterBits"/>) as this generator.
+    /// </param>
     /// <returns>The decoded components.</returns>
     SnowflakeMetadata Decode(T id);
 }

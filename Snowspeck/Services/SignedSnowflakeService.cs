@@ -8,8 +8,9 @@ namespace Snowspeck.Services;
 /// Generates Snowflake IDs as signed 64-bit integers (<see cref="long"/>). This class is thread-safe.
 /// </summary>
 /// <remarks>
-/// IDs are positive and increasing for about 69 years after <see cref="SnowflakeOptions.Epoch"/>
+/// With the default layout, IDs are positive and increasing for about 69 years after <see cref="SnowflakeOptions.Epoch"/>
 /// (until around 2094 with the default epoch), so they fit signed database columns such as <c>BIGINT</c>.
+/// A custom layout lasts 2^<see cref="SnowflakeLayout.TimestampBits"/> milliseconds after the epoch.
 /// </remarks>
 public sealed class SignedSnowflakeService : SnowflakeServiceBase<long>
 {
@@ -42,20 +43,25 @@ public sealed class SignedSnowflakeService : SnowflakeServiceBase<long>
     public SignedSnowflakeService(SnowflakeOptions options, TimeProvider timeProvider) : base(options, timeProvider) { }
 
     /// <inheritdoc />
+    protected override bool SupportsCustomLayouts => true;
+
+    /// <inheritdoc />
     protected override long ComposeId(long timestamp, short datacenterId, short workerId, long sequence)
     {
-        return (timestamp << TsShift) | ((long)datacenterId << DcShift)
-                                      | ((long)workerId << WorkerShift)
-                                      | sequence;
+        SnowflakeLayout layout = Layout;
+        return (timestamp << layout.TimestampShift) | ((long)datacenterId << layout.DatacenterShift)
+                                                    | ((long)workerId << layout.WorkerShift)
+                                                    | sequence;
     }
 
     /// <inheritdoc />
     protected override SnowflakeMetadata ParseId(long id, long epoch)
     {
-        long sequence = id & SequenceMask;
-        short workerId = (short)((id >> WorkerShift) & ((1L << WorkerBits) - 1));
-        short datacenterId = (short)((id >> DcShift) & ((1L << DatacenterBits) - 1));
-        long timestamp = (id >> TsShift) + epoch;
+        SnowflakeLayout layout = Layout;
+        long sequence = id & layout.SequenceMask;
+        short workerId = (short)((id >> layout.WorkerShift) & layout.WorkerMask);
+        short datacenterId = (short)((id >> layout.DatacenterShift) & layout.DatacenterMask);
+        long timestamp = (id >> layout.TimestampShift) + epoch;
 
         return new SnowflakeMetadata(timestamp, datacenterId, workerId, sequence);
     }
