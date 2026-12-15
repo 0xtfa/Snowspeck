@@ -23,6 +23,8 @@ options, IDs keep exactly the same bit layout and behavior.
 - `SnowflakeLayout`, which describes the resolved layout, and the protected `SnowflakeServiceBase<TId>.Layout` property
   and `SupportsCustomLayouts` property for derived generators.
 - Targets .NET 11 in addition to .NET 8 and .NET 10.
+- README sections on choosing a layout (with lifetimes and example layouts), strings versus 53-bit layouts for
+  JavaScript, every validation error and exception, configuration files, upgrading and compatibility.
 
 ### Changed
 
@@ -30,6 +32,8 @@ options, IDs keep exactly the same bit layout and behavior.
   constants, but now describe only the default layout. A derived class that uses them keeps working with the default
   sizes and with `TimestampBits`. Options that move a field throw an `ArgumentException` for such a class, rather than
   letting it produce wrong IDs, until it reads `Layout` instead and overrides `SupportsCustomLayouts` to return `true`.
+- Documented that `AddSnowspeck` and `AddSnowspeckUnsigned` configure the same `SnowflakeOptions`, so calling both on one
+  container gives both generators the same `DatacenterId`/`WorkerId` pair. This is unchanged from earlier versions.
 - The minimum `Microsoft.Extensions.Options` dependency is still 8.0.0. .NET 8 is out of support since November 2026,
   but Snowspeck still targets it, so upgrading never forces a framework upgrade.
 

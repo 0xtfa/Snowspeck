@@ -16,6 +16,12 @@ public static class ServiceCollectionExtensions
     /// <param name="services">The service collection to add the generator to.</param>
     /// <param name="configure">Configures the <see cref="SnowflakeOptions"/>.</param>
     /// <returns>The same service collection, for chaining.</returns>
+    /// <remarks>
+    /// <see cref="AddSnowspeck"/> and <see cref="AddSnowspeckUnsigned"/> configure the same <see cref="SnowflakeOptions"/>:
+    /// if both are called on one container, every configure action applies to both generators, so they would share a
+    /// <see cref="SnowflakeOptions.DatacenterId"/>/<see cref="SnowflakeOptions.WorkerId"/> pair. Invalid options throw
+    /// when the generator is first resolved.
+    /// </remarks>
     public static IServiceCollection AddSnowspeck(
         this IServiceCollection services, Action<SnowflakeOptions> configure)
     {
@@ -30,6 +36,12 @@ public static class ServiceCollectionExtensions
     /// <param name="services">The service collection to add the generator to.</param>
     /// <param name="configure">Configures the <see cref="SnowflakeOptions"/>.</param>
     /// <returns>The same service collection, for chaining.</returns>
+    /// <remarks>
+    /// <see cref="AddSnowspeck"/> and <see cref="AddSnowspeckUnsigned"/> configure the same <see cref="SnowflakeOptions"/>:
+    /// if both are called on one container, every configure action applies to both generators, so they would share a
+    /// <see cref="SnowflakeOptions.DatacenterId"/>/<see cref="SnowflakeOptions.WorkerId"/> pair. Invalid options throw
+    /// when the generator is first resolved.
+    /// </remarks>
     public static IServiceCollection AddSnowspeckUnsigned(
         this IServiceCollection services, Action<SnowflakeOptions> configure)
     {
