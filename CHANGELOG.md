@@ -2,6 +2,37 @@
 
 All notable changes to Snowspeck are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+A drop-in update: the public API only gains additions, and it is checked against 1.1.0 on every build. With the default
+options, IDs keep exactly the same bit layout and behavior.
+
+### Added
+
+- **Configurable bit layout** ([#1](https://github.com/0xtfa/Snowspeck/issues/1)). `SnowflakeOptions` gains
+  `SequenceBits`, `WorkerBits` and `DatacenterBits` (defaults 12, 5 and 5) and an optional `TimestampBits`. For example,
+  41 + 5 + 5 + 2 bits keeps every ID below 2⁵³, so JavaScript can represent it exactly.
+  - Layouts are validated when the generator is created: worker and datacenter fields can use 0–15 bits, the sequence
+    0–62, and all fields together at most 63 bits, for signed and unsigned IDs alike. `WorkerId` and `DatacenterId` are
+    checked against the configured sizes. Errors are `ArgumentOutOfRangeException`s whose `ParamName` names the option.
+  - A layout with a timestamp limit (any layout other than the default, or one that sets `TimestampBits`) makes
+    `NextId()` throw a `SnowflakeClockException` once the timestamp no longer fits, instead of producing IDs that are
+    too large. The default layout keeps its previous behavior and has no such limit.
+  - Never change the layout once IDs have been issued: IDs from different layouts can collide, and `Decode` only reads
+    IDs correctly with the layout they were generated with.
+- `SnowflakeLayout`, which describes the resolved layout, and the protected `SnowflakeServiceBase<TId>.Layout` property
+  and `SupportsCustomLayouts` property for derived generators.
+- Targets .NET 11 in addition to .NET 8 and .NET 10.
+
+### Changed
+
+- The protected constants of `SnowflakeServiceBase<TId>` (`SequenceBits`, `TsShift` and so on) are unchanged and still
+  constants, but now describe only the default layout. A derived class that uses them keeps working with the default
+  sizes and with `TimestampBits`. Options that move a field throw an `ArgumentException` for such a class, rather than
+  letting it produce wrong IDs, until it reads `Layout` instead and overrides `SupportsCustomLayouts` to return `true`.
+- The minimum `Microsoft.Extensions.Options` dependency is still 8.0.0. .NET 8 is out of support since November 2026,
+  but Snowspeck still targets it, so upgrading never forces a framework upgrade.
+
 ## 1.1.0
 
 A drop-in update: the public API only gains additions, and it is checked against 1.0.2 on every build. IDs keep exactly

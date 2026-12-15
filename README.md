@@ -10,14 +10,15 @@
 
 - 64-bit unique, time-ordered ID generation
 - Fully thread-safe and lock-free
-- Up to 4096 IDs per millisecond per generator
+- Up to 4096 IDs per millisecond per generator with the default layout
+- Configurable bit layout, for example 53-bit IDs that are safe in JavaScript
 - Decodable (timestamp, datacenter ID, worker ID, sequence)
 - Testable: supply a `TimeProvider` to control the clock
 - Trimming and Native AOT compatible
 - Minimal dependencies (`Microsoft.Extensions.Options`)
 - Great for distributed systems and high-throughput workloads
 
-Supports **.NET 8** and **.NET 10** (and later).
+Supports **.NET 8**, **.NET 10** and **.NET 11** (and later).
 
 ---
 
@@ -69,7 +70,7 @@ Snowspeck offers **two implementations** of the generator, depending on whether 
 | `SignedSnowflakeService`   | `ISnowflakeGenerator<long>`  | `long`      | ~69 years (positive) | Default in DI setup, fits in signed columns |
 | `UnsignedSnowflakeService` | `ISnowflakeGenerator<ulong>` | `ulong`     | ~139 years          | Use when unsigned is OK                     |
 
-Both use the same structure:
+Both use the same structure by default (see [Configurable Bit Layout](#configurable-bit-layout) to change it):
 
 | Bits | Field          | Range                         |
 |------|----------------|-------------------------------|
@@ -171,6 +172,44 @@ Console.WriteLine($"Sequence: {metadata.Sequence}");
 
 ---
 
+## Configurable Bit Layout
+
+The sizes of the fields are configurable. The defaults are the layout above, so existing IDs are not affected.
+
+| Option           | Default | Range        | Meaning                                                       |
+|------------------|---------|--------------|---------------------------------------------------------------|
+| `TimestampBits`  | `null`  | 1–63         | Timestamp size; `null` uses the bits that are left            |
+| `DatacenterBits` | 5       | 0–15         | `DatacenterId` can be 0 to 2^`DatacenterBits` − 1             |
+| `WorkerBits`     | 5       | 0–15         | `WorkerId` can be 0 to 2^`WorkerBits` − 1                     |
+| `SequenceBits`   | 12      | 0–62         | Up to 2^`SequenceBits` IDs per millisecond per generator      |
+
+All fields together may use at most 63 bits, for signed and unsigned IDs alike. Invalid layouts, and IDs that do not
+fit their field, are rejected with an `ArgumentOutOfRangeException` when the generator is created.
+
+The timestamp lasts 2^`TimestampBits` milliseconds after the epoch (41 bits: about 69 years). After that, `NextId()`
+throws a `SnowflakeClockException` instead of producing IDs that are too large. A layout with other sizes always has
+this limit: without `TimestampBits`, the timestamp gets the bits left of 63. Only the default layout without
+`TimestampBits` keeps the behavior of earlier versions, where the timestamp has no limit (signed IDs turn negative after
+about 69 years, unsigned IDs last about 139).
+
+For example, IDs that JavaScript can represent exactly (below 2⁵³), with 4 IDs per millisecond per generator:
+
+```csharp
+builder.Services.AddSnowspeck(options =>
+{
+    options.WorkerId = 1;
+    options.TimestampBits = 41; // about 69 years
+    options.DatacenterBits = 5;
+    options.WorkerBits = 5;
+    options.SequenceBits = 2;   // 41 + 5 + 5 + 2 = 53 bits
+});
+```
+
+> **Important:** never change the layout (or the epoch) once IDs have been issued. IDs from different layouts can
+> collide, and `Decode` only reads IDs correctly with the layout they were generated with.
+
+---
+
 ## Clock Handling
 
 Snowflake IDs rely on the system clock never going backwards. If it does (for example after an NTP correction):
@@ -193,8 +232,9 @@ The epoch must not be in the future and must never change once IDs have been iss
 
 ## Using IDs in JavaScript / JSON
 
-Snowflake IDs are larger than JavaScript's `Number.MAX_SAFE_INTEGER` (2⁵³−1), so JavaScript clients would round them.
-Send them as strings instead, for example with `System.Text.Json`:
+With the default layout, Snowflake IDs are larger than JavaScript's `Number.MAX_SAFE_INTEGER` (2⁵³−1), so JavaScript
+clients would round them. Either use a [53-bit layout](#configurable-bit-layout), or send them as strings, for example
+with `System.Text.Json`:
 
 ```csharp
 using System.Text.Json.Serialization;
@@ -221,7 +261,7 @@ long id = generator.NextId();
 generator.Decode(id).ToDateTimeOffset(); // 2026-01-01T00:00:00Z
 ```
 
-A generator issues at most 4096 IDs per millisecond, so advance a fake clock (for example with
+A generator issues at most 4096 IDs per millisecond (2^`SequenceBits` in general), so advance a fake clock (for example with
 `clock.Advance(...)` or `clock.AutoAdvanceAmount`) when a test needs more than that.
 
 The `AddSnowspeck` registrations always use the system clock, even when a `TimeProvider` is registered in the container.
@@ -240,6 +280,11 @@ builder.Services.AddSingleton<ISnowflakeGenerator<long>>(sp => new SignedSnowfla
 `SignedSnowflakeService` and `UnsignedSnowflakeService` are built on `SnowflakeServiceBase<TId>`. Derive from it to
 change how IDs are composed and parsed, where the time comes from (`GetCurrentTimestamp`), or how clock skew is
 handled (`HandleClockSkew`, `WaitForNextMillisOffset`).
+
+The protected constants (`SequenceBits`, `TsShift` and so on) describe only the default layout. To support other
+layouts, compose and parse IDs with the `Layout` property instead, and override `SupportsCustomLayouts` to return `true`.
+Until then, the base class rejects options that move a field, so a derived class written for an earlier version cannot
+silently produce wrong IDs.
 
 ### Have an idea or feature request? Feel free to open an issue.
 
