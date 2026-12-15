@@ -31,6 +31,7 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+            11.0.x
 
       - name: Check the tag
         run: |
@@ -52,7 +53,7 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      - name: Test (.NET 8 and .NET 10)
+      - name: Test (.NET 8, .NET 10 and .NET 11)
         run: dotnet test --configuration Release --no-build
 
       - name: Upload packages
@@ -80,7 +81,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Log in to NuGet
         id: login
