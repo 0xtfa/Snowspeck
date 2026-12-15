@@ -12,9 +12,20 @@ namespace Snowspeck.Services;
 /// </summary>
 /// <typeparam name="TId">The numeric type of the generated IDs.</typeparam>
 /// <remarks>
-/// IDs use the layout <c>[41-bit timestamp offset][5-bit datacenter][5-bit worker][12-bit sequence]</c>.
-/// A single instance generates at most 4096 IDs per millisecond, and every instance that runs at the
-/// same time must use a different <see cref="SnowflakeOptions.DatacenterId"/>/<see cref="SnowflakeOptions.WorkerId"/> pair.
+/// <para>
+/// IDs use the layout <c>[timestamp offset][datacenter][worker][sequence]</c>, by default
+/// <c>[41-bit timestamp offset][5-bit datacenter][5-bit worker][12-bit sequence]</c>. The sizes are configurable
+/// through <see cref="SnowflakeOptions"/>, and <see cref="Layout"/> describes the configured layout.
+/// A single instance generates at most 2^<see cref="SnowflakeLayout.SequenceBits"/> IDs per millisecond (4096 by
+/// default), and every instance that runs at the same time must use a different
+/// <see cref="SnowflakeOptions.DatacenterId"/>/<see cref="SnowflakeOptions.WorkerId"/> pair.
+/// </para>
+/// <para>
+/// The protected constants (<see cref="SequenceBits"/>, <see cref="TsShift"/> and so on) describe only the default
+/// layout. A derived class that composes or parses IDs with them must not be used with other sizes, so this class
+/// rejects such options unless the derived class overrides <see cref="SupportsCustomLayouts"/> to return
+/// <see langword="true"/>, which it should do once it reads <see cref="Layout"/> instead.
+/// </para>
 /// </remarks>
 public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
 {
@@ -32,6 +43,20 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
     /// <summary>Gets the configured worker identifier.</summary>
     protected short WorkerId => _workerId;
 
+    /// <summary>Gets the configured bit layout of the IDs.</summary>
+    protected SnowflakeLayout Layout => _layout;
+
+    /// <summary>
+    /// Gets whether this generator composes and parses IDs with <see cref="Layout"/>, so it supports sizes other than
+    /// the defaults. Returns <see langword="false"/> unless overridden, because a derived class written for
+    /// Snowspeck 1.1 or earlier necessarily uses the constants of the default layout.
+    /// </summary>
+    /// <remarks>
+    /// This is read by the constructor, before the derived class's constructor runs, so an override must return a
+    /// constant.
+    /// </remarks>
+    protected virtual bool SupportsCustomLayouts => false;
+
     private long _state;
 
     private readonly long  _epoch;
@@ -39,32 +64,36 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
     private readonly short _workerId;
     private readonly int _maxClockSkewMs;
     private readonly TimeProvider _timeProvider;
+    private readonly SnowflakeLayout _layout;
 
-    // Bit layout: [41-bit timestamp offset][5-bit DC][5-bit worker][12-bit seq]
+    // Copied out of _layout, because NextId reads them on every call.
+    private readonly int _sequenceBits;
+    private readonly long _sequenceMask;
+    private readonly long _maxTimestampOffset;
 
-    /// <summary>The number of bits used for the per-millisecond sequence.</summary>
+    // The default layout: [41-bit timestamp offset][5-bit DC][5-bit worker][12-bit seq].
+    // These stay for derived classes written for 1.x; the generator itself reads _layout.
+
+    /// <summary>The number of bits used for the per-millisecond sequence in the default layout. See <see cref="Layout"/>.</summary>
     protected const int SequenceBits = 12;
 
-    /// <summary>The number of bits used for the worker identifier.</summary>
+    /// <summary>The number of bits used for the worker identifier in the default layout. See <see cref="Layout"/>.</summary>
     protected const int WorkerBits = 5;
 
-    /// <summary>The number of bits used for the datacenter identifier.</summary>
+    /// <summary>The number of bits used for the datacenter identifier in the default layout. See <see cref="Layout"/>.</summary>
     protected const int DatacenterBits = 5;
 
-    /// <summary>The mask that extracts the sequence from an ID.</summary>
+    /// <summary>The mask that extracts the sequence from an ID in the default layout. See <see cref="Layout"/>.</summary>
     protected const long SequenceMask = (1L << SequenceBits) - 1;
 
-    /// <summary>The bit position of the worker identifier.</summary>
+    /// <summary>The bit position of the worker identifier in the default layout. See <see cref="Layout"/>.</summary>
     protected const int WorkerShift = SequenceBits;
 
-    /// <summary>The bit position of the datacenter identifier.</summary>
+    /// <summary>The bit position of the datacenter identifier in the default layout. See <see cref="Layout"/>.</summary>
     protected const int DcShift = SequenceBits + WorkerBits;
 
-    /// <summary>The bit position of the timestamp offset.</summary>
+    /// <summary>The bit position of the timestamp offset in the default layout. See <see cref="Layout"/>.</summary>
     protected const int TsShift = SequenceBits + WorkerBits + DatacenterBits;
-
-    private const long MaxWorkerId = (1L << WorkerBits) - 1;
-    private const long MaxDcId = (1L << DatacenterBits) - 1;
 
     /// <summary>
     /// Initializes the generator with the given options, reading time from the system clock.
@@ -81,6 +110,9 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
     /// <param name="timeProvider">The source of the current time, typically <see cref="TimeProvider.System"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> or <paramref name="timeProvider"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its valid range.</exception>
+    /// <exception cref="ArgumentException">
+    /// The options describe a custom layout, but this generator does not override <see cref="SupportsCustomLayouts"/>.
+    /// </exception>
     protected SnowflakeServiceBase(SnowflakeOptions options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -91,14 +123,26 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
         _workerId = options.WorkerId;
         _maxClockSkewMs = options.MaxClockSkewMs;
         _timeProvider = timeProvider;
+        _layout = SnowflakeLayout.From(options);
+        _sequenceBits = _layout.SequenceBits;
+        _sequenceMask = _layout.SequenceMask;
+        _maxTimestampOffset = _layout.MaxTimestampOffset ?? long.MaxValue;
 
-        if (_datacenterId < 0 || _datacenterId > MaxDcId)
-            throw new ArgumentOutOfRangeException(
-                nameof(options.DatacenterId), $"DatacenterId must be between 0 and {MaxDcId}.");
+        if (!_layout.HasDefaultPositions && !SupportsCustomLayouts)
+            throw new ArgumentException(
+                $"{GetType().Name} only supports the default 12-bit sequence, 5-bit worker and 5-bit datacenter " +
+                $"sizes. It must override {nameof(SupportsCustomLayouts)} and read {nameof(Layout)} to support " +
+                "other sizes.", nameof(options));
 
-        if (_workerId < 0 || _workerId > MaxWorkerId)
+        long maxDcId = _layout.DatacenterMask;
+        if (_datacenterId < 0 || _datacenterId > maxDcId)
             throw new ArgumentOutOfRangeException(
-                nameof(options.WorkerId), $"WorkerId must be between 0 and {MaxWorkerId}.");
+                nameof(options.DatacenterId), $"DatacenterId must be between 0 and {maxDcId}.");
+
+        long maxWorkerId = _layout.WorkerMask;
+        if (_workerId < 0 || _workerId > maxWorkerId)
+            throw new ArgumentOutOfRangeException(
+                nameof(options.WorkerId), $"WorkerId must be between 0 and {maxWorkerId}.");
 
         if (_maxClockSkewMs < 0)
             throw new ArgumentOutOfRangeException(
@@ -118,8 +162,8 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
             long nowMs = GetCurrentTimestamp();
             long nowOffset = nowMs - _epoch;
 
-            long lastOff = oldState >> SequenceBits;
-            long seq = oldState & SequenceMask;
+            long lastOff = oldState >> _sequenceBits;
+            long seq = oldState & _sequenceMask;
 
             if (nowOffset < lastOff)
             {
@@ -130,7 +174,7 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
             if (nowOffset == lastOff)
             {
                 newOff = lastOff;
-                newSeq = (seq + 1) & SequenceMask;
+                newSeq = (seq + 1) & _sequenceMask;
 
                 if (newSeq == 0)
                 {
@@ -144,7 +188,10 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
                 newSeq = 0;
             }
 
-            long newState = (newOff << SequenceBits) | newSeq;
+            if (newOff > _maxTimestampOffset)
+                throw CreateLayoutExhaustedException(newOff);
+
+            long newState = (newOff << _sequenceBits) | newSeq;
 
             if (Interlocked.CompareExchange(ref _state, newState, oldState) == oldState)
                 return ComposeId(newOff, _datacenterId, _workerId, newSeq);
@@ -248,5 +295,14 @@ public abstract class SnowflakeServiceBase<TId> : ISnowflakeGenerator<TId>
 
         return new SnowflakeClockException(
             $"System clock moved backwards by {drift} ms (max tolerated {_maxClockSkewMs} ms).");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private SnowflakeClockException CreateLayoutExhaustedException(long offset)
+    {
+        DateTimeOffset end = DateTimeOffset.FromUnixTimeMilliseconds(_epoch + _maxTimestampOffset);
+        return new SnowflakeClockException(
+            $"The clock reads {offset} ms after the epoch ({_epoch}), past the end of the {_layout.TimestampBits}-bit " +
+            $"timestamp in the configured layout ({end:u}). No more IDs can be generated with this epoch and layout.");
     }
 }

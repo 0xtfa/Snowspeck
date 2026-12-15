@@ -2,7 +2,8 @@
 namespace Snowspeck.Exceptions;
 
 /// <summary>
-/// Exception thrown when the system clock moves backwards relative to the last generated ID.
+/// Exception thrown when the system clock moves backwards relative to the last generated ID, reads earlier than the
+/// epoch, or reads later than the timestamp of the bit layout can hold.
 /// </summary>
 public sealed class SnowflakeClockException : InvalidOperationException
 {
