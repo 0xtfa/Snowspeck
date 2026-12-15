@@ -2,7 +2,7 @@
 
 All notable changes to Snowspeck are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.2.0
 
 A drop-in update: the public API only gains additions, and it is checked against 1.1.0 on every build. With the default
 options, IDs keep exactly the same bit layout and behavior.
